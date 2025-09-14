@@ -46,6 +46,16 @@ func matchLine(line []byte, pattern string) (bool, error) {
 		return bytes.ContainsAny(line, "0123456789"), nil
 	}
 
+	if strings.HasPrefix(pattern, "[^") && strings.HasSuffix(pattern, "]") {
+		chars := pattern[2:len(pattern)-1] 
+		for _, r := range string(line) {
+			if !strings.ContainsRune(chars, r) {
+				return true, nil 
+			}
+		}
+		return false, nil 
+	}
+
 	if strings.HasPrefix(pattern, "[") && strings.HasSuffix(pattern, "]") {
 		chars := pattern[1 : len(pattern)-1]
 		return bytes.ContainsAny(line, chars), nil
@@ -70,4 +80,8 @@ func matchLine(line []byte, pattern string) (bool, error) {
 	ok = bytes.ContainsAny(line, pattern)
 
 	return ok, nil
+
+
+
 }
+
