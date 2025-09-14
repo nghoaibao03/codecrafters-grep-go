@@ -172,6 +172,78 @@ func matchAt(runes []rune, tokens []string) bool {
 	return runeIndex == len(runes)
 }
 
+// Exact match - must consume all runes
+func matchAtExact(runes []rune, tokens []string) bool {
+	if len(tokens) == 0 {
+		return len(runes) == 0
+	}
+
+	runeIndex := 0
+	for _, token := range tokens {
+		if strings.HasSuffix(token, "+") {
+			baseToken := token[:len(token)-1]
+			matchCount := 0
+			for runeIndex < len(runes) && matchToken(runes[runeIndex], baseToken) {
+				matchCount++
+				runeIndex++
+			}
+			if matchCount == 0 {
+				return false
+			}
+		} else {
+			if runeIndex >= len(runes) {
+				return false
+			}
+			if !matchToken(runes[runeIndex], token) {
+				return false
+			}
+			runeIndex++
+		}
+	}
+	return runeIndex == len(runes)
+}
+
+// Partial match - don't need to consume all runes
+func matchAtPartial(runes []rune, tokens []string) bool {
+	if len(tokens) == 0 {
+		return true
+	}
+
+	runeIndex := 0
+	for _, token := range tokens {
+		if strings.HasSuffix(token, "+") {
+			baseToken := token[:len(token)-1]
+			matchCount := 0
+			for runeIndex < len(runes) && matchToken(runes[runeIndex], baseToken) {
+				matchCount++
+				runeIndex++
+			}
+			if matchCount == 0 {
+				return false
+			}
+		} else {
+			if runeIndex >= len(runes) {
+				return false
+			}
+			if !matchToken(runes[runeIndex], token) {
+				return false
+			}
+			runeIndex++
+		}
+	}
+	return true
+}
+
+// Match at end
+func matchAtEnd(runes []rune, tokens []string) bool {
+	for start := 0; start <= len(runes); start++ {
+		if matchAtExact(runes[start:], tokens) {
+			return true
+		}
+	}
+	return false
+}
+
 // Match single rune against a token
 func matchToken(r rune, token string) bool {
 	switch token {
