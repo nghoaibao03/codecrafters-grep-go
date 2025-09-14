@@ -47,10 +47,25 @@ func matchLine(line []byte, pattern string) (bool, error) {
 		return false, err
 	}
 
-	runes := []rune(string(line))
+	// Remove trailing whitespace from input
+	lineStr := strings.TrimSpace(string(line))
+	runes := []rune(lineStr)
 
+	// Handle start anchor ^
 	if len(tokens) > 0 && tokens[0] == "^" {
 		return matchAt(runes, tokens[1:]), nil
+	}
+	
+	// Handle end anchor $
+	if len(tokens) > 0 && tokens[len(tokens)-1] == "$" {
+		// Pattern ends with $, need to match at the end
+		patternTokens := tokens[:len(tokens)-1] // remove $
+		if len(patternTokens) > len(runes) {
+			return false, nil
+		}
+		// Check if the last part of runes matches the pattern
+		startPos := len(runes) - len(patternTokens)
+		return matchAt(runes[startPos:], patternTokens), nil
 	}
 	
 	for start := 0; start < len(runes); start++ {
@@ -81,8 +96,11 @@ func tokenize(p string) ([]string, error) {
 			}
 			tokens = append(tokens, p[i:i+j+1])
 			i += j + 1
-		case p[i] == '^' && i == 0: // chỉ hợp lệ nếu ở đầu pattern
+		case p[i] == '^' && i == 0: 
 			tokens = append(tokens, "^")
+			i++
+		case p[i] == '$' && i == len(p)-1: 
+			tokens = append(tokens, "$")
 			i++
 		default: // single char
 			_, size := utf8.DecodeRuneInString(p[i:])
