@@ -13,6 +13,8 @@ import (
 // Ensures gofmt doesn't remove the "bytes" import above (feel free to remove this!)
 var _ = bytes.ContainsAny
 
+// Usage: echo <input_text> | your_program.sh -E <pattern>
+
 func main() {
 	if len(os.Args) < 3 || os.Args[1] != "-E" {
 		fmt.Fprintf(os.Stderr, "usage: mygrep -E <pattern>\n")
@@ -21,7 +23,7 @@ func main() {
 
 	pattern := os.Args[2]
 
-	line, err := io.ReadAll(os.Stdin) // assume one line only
+	line, err := io.ReadAll(os.Stdin)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: read input text: %v\n", err)
 		os.Exit(2)
@@ -36,7 +38,6 @@ func main() {
 	if !ok {
 		os.Exit(1)
 	}
-	// exit 0 = success
 }
 
 // matchLine now supports multi-token patterns
@@ -48,6 +49,10 @@ func matchLine(line []byte, pattern string) (bool, error) {
 
 	runes := []rune(string(line))
 
+	if len(tokens) > 0 && tokens[0] == "^" {
+		return matchAt(runes, tokens[1:]), nil
+	}
+	
 	for start := 0; start < len(runes); start++ {
 		if matchAt(runes[start:], tokens) {
 			return true, nil
@@ -62,7 +67,7 @@ func tokenize(p string) ([]string, error) {
 	var tokens []string
 	for i := 0; i < len(p); {
 		switch {
-		case p[i] == '\\': // escape sequence
+		case p[i] == '\\':
 			if i+1 < len(p) {
 				tokens = append(tokens, p[i:i+2])
 				i += 2
@@ -76,6 +81,9 @@ func tokenize(p string) ([]string, error) {
 			}
 			tokens = append(tokens, p[i:i+j+1])
 			i += j + 1
+		case p[i] == '^' && i == 0: // chỉ hợp lệ nếu ở đầu pattern
+			tokens = append(tokens, "^")
+			i++
 		default: // single char
 			_, size := utf8.DecodeRuneInString(p[i:])
 			tokens = append(tokens, p[i:i+size])
@@ -103,7 +111,7 @@ func matchAt(runes []rune, tokens []string) bool {
 		if !matchToken(r, tok) {
 			return false
 		}
-		runes = runes[1:] // consume one rune
+		runes = runes[1:]
 		if i == len(tokens)-1 {
 			return true
 		}
@@ -119,7 +127,6 @@ func matchToken(r rune, token string) bool {
 	case "\\w":
 		return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
 	}
-
 	if strings.HasPrefix(token, "[^") && strings.HasSuffix(token, "]") {
 		chars := token[2 : len(token)-1]
 		return !strings.ContainsRune(chars, r)
