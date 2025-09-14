@@ -13,7 +13,6 @@ import (
 // Ensures gofmt doesn't remove the "bytes" import above (feel free to remove this!)
 var _ = bytes.ContainsAny
 
-// Usage: echo <input_text> | your_program.sh -E <pattern>
 func main() {
 	if len(os.Args) < 3 || os.Args[1] != "-E" {
 		fmt.Fprintf(os.Stderr, "usage: mygrep -E <pattern>\n")
@@ -22,7 +21,7 @@ func main() {
 
 	pattern := os.Args[2]
 
-	line, err := io.ReadAll(os.Stdin) // assume we're only dealing with a single line
+	line, err := io.ReadAll(os.Stdin) // assume one line only
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: read input text: %v\n", err)
 		os.Exit(2)
@@ -37,51 +36,98 @@ func main() {
 	if !ok {
 		os.Exit(1)
 	}
-
-	// default exit code is 0 which means success
+	// exit 0 = success
 }
 
+// matchLine now supports multi-token patterns
 func matchLine(line []byte, pattern string) (bool, error) {
-	if pattern == "\\d" {
-		return bytes.ContainsAny(line, "0123456789"), nil
+	tokens, err := tokenize(pattern)
+	if err != nil {
+		return false, err
 	}
 
-	if strings.HasPrefix(pattern, "[^") && strings.HasSuffix(pattern, "]") {
-		chars := pattern[2:len(pattern)-1] 
-		for _, r := range string(line) {
-			if !strings.ContainsRune(chars, r) {
-				return true, nil 
-			}
+	runes := []rune(string(line))
+
+	for start := 0; start < len(runes); start++ {
+		if matchAt(runes[start:], tokens) {
+			return true, nil
 		}
-		return false, nil 
 	}
 
-	if strings.HasPrefix(pattern, "[") && strings.HasSuffix(pattern, "]") {
-		chars := pattern[1 : len(pattern)-1]
-		return bytes.ContainsAny(line, chars), nil
-	}
-
-	if pattern == "\\w" {
-		return bytes.IndexFunc(line, func(r rune) bool {
-			return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
-		}) != -1, nil
-	}
-
-	if utf8.RuneCountInString(pattern) != 1 {
-		return false, fmt.Errorf("unsupported pattern: %q", pattern)
-	}
-
-	var ok bool
-
-	// You can use print statements as follows for debugging, they'll be visible when running tests.
-	fmt.Fprintln(os.Stderr, "Logs from your program will appear here!")
-
-	// Uncomment this to pass the first stage
-	ok = bytes.ContainsAny(line, pattern)
-
-	return ok, nil
-
-
-
+	return false, nil
 }
 
+// Tokenize regex-like pattern into tokens: \d, \w, [abc], [^abc], literal chars
+func tokenize(p string) ([]string, error) {
+	var tokens []string
+	for i := 0; i < len(p); {
+		switch {
+		case p[i] == '\\': // escape sequence
+			if i+1 < len(p) {
+				tokens = append(tokens, p[i:i+2])
+				i += 2
+			} else {
+				return nil, fmt.Errorf("invalid escape at end: %q", p)
+			}
+		case p[i] == '[': // character class
+			j := strings.IndexByte(p[i:], ']')
+			if j == -1 {
+				return nil, fmt.Errorf("unterminated character class: %q", p[i:])
+			}
+			tokens = append(tokens, p[i:i+j+1])
+			i += j + 1
+		default: // single char
+			_, size := utf8.DecodeRuneInString(p[i:])
+			tokens = append(tokens, p[i:i+size])
+			i += size
+		}
+	}
+	return tokens, nil
+}
+
+// Try to match tokens against runes starting at the beginning
+func matchAt(runes []rune, tokens []string) bool {
+	if len(tokens) == 0 {
+		return true
+	}
+	if len(runes) == 0 {
+		return false
+	}
+
+	for i, tok := range tokens {
+		if len(runes) == 0 {
+			return false
+		}
+		r := runes[0]
+
+		if !matchToken(r, tok) {
+			return false
+		}
+		runes = runes[1:] // consume one rune
+		if i == len(tokens)-1 {
+			return true
+		}
+	}
+	return true
+}
+
+// Match single rune against a token
+func matchToken(r rune, token string) bool {
+	switch token {
+	case "\\d":
+		return unicode.IsDigit(r)
+	case "\\w":
+		return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+	}
+
+	if strings.HasPrefix(token, "[^") && strings.HasSuffix(token, "]") {
+		chars := token[2 : len(token)-1]
+		return !strings.ContainsRune(chars, r)
+	}
+	if strings.HasPrefix(token, "[") && strings.HasSuffix(token, "]") {
+		chars := token[1 : len(token)-1]
+		return strings.ContainsRune(chars, r)
+	}
+	// literal match
+	return string(r) == token
+}
