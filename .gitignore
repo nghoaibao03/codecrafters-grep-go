@@ -28,7 +28,7 @@ go.work.sum
 .env
 my_program.sh
 my_program.bat
-
+Makefile
 # Editor/IDE
 # .idea/
 # .vscode/
