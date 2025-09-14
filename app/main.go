@@ -18,7 +18,7 @@ var _ = bytes.ContainsAny
 func main() {
 	if len(os.Args) < 3 || os.Args[1] != "-E" {
 		fmt.Fprintf(os.Stderr, "usage: mygrep -E <pattern>\n")
-		os.Exit(2) // 1 means no lines were selected, >1 means error
+		os.Exit(2) 
 	}
 
 	pattern := os.Args[2]
@@ -56,32 +56,24 @@ func matchLine(line []byte, pattern string) (bool, error) {
 
 	// Handle both anchors: ^pattern$
 	if hasStartAnchor && hasEndAnchor {
-		patternTokens := tokens[1 : len(tokens)-1] // remove ^ and $
-		if len(patternTokens) != len(runes) {
-			return false, nil
-		}
-		return matchAt(runes, patternTokens), nil
+		patternTokens := tokens[1 : len(tokens)-1]
+		return matchAtExact(runes, patternTokens), nil
 	}
 
 	// Handle start anchor only: ^pattern
 	if hasStartAnchor {
-		return matchAt(runes, tokens[1:]), nil
+		return matchAtPartial(runes, tokens[1:]), nil
 	}
-	
+
 	// Handle end anchor only: pattern$
 	if hasEndAnchor {
 		patternTokens := tokens[:len(tokens)-1] // remove $
-		if len(patternTokens) > len(runes) {
-			return false, nil
-		}
-		// Check if the last part of runes matches the pattern
-		startPos := len(runes) - len(patternTokens)
-		return matchAt(runes[startPos:], patternTokens), nil
+		return matchAtEnd(runes, patternTokens), nil
 	}
-	
+
 	// No anchors, search anywhere in the string
 	for start := 0; start < len(runes); start++ {
-		if matchAt(runes[start:], tokens) {
+		if matchAtPartial(runes[start:], tokens) {
 			return true, nil
 		}
 	}
@@ -89,34 +81,54 @@ func matchLine(line []byte, pattern string) (bool, error) {
 	return false, nil
 }
 
-// Tokenize regex-like pattern into tokens: \d, \w, [abc], [^abc], literal chars
 func tokenize(p string) ([]string, error) {
 	var tokens []string
 	for i := 0; i < len(p); {
 		switch {
 		case p[i] == '\\':
 			if i+1 < len(p) {
-				tokens = append(tokens, p[i:i+2])
-				i += 2
+				token := p[i:i+2]
+				// Check if next character is a quantifier
+				if i+2 < len(p) && p[i+2] == '+' {
+					token += "+"
+					i += 3
+				} else {
+					i += 2
+				}
+				tokens = append(tokens, token)
 			} else {
 				return nil, fmt.Errorf("invalid escape at end: %q", p)
 			}
-		case p[i] == '[': // character class
+		case p[i] == '[':
 			j := strings.IndexByte(p[i:], ']')
 			if j == -1 {
 				return nil, fmt.Errorf("unterminated character class: %q", p[i:])
 			}
-			tokens = append(tokens, p[i:i+j+1])
-			i += j + 1
-		case p[i] == '^' && i == 0: 
+			token := p[i:i+j+1]
+			endPos := i + j + 1
+			// Check if next character is a quantifier
+			if endPos < len(p) && p[endPos] == '+' {
+				token += "+"
+				endPos++
+			}
+			tokens = append(tokens, token)
+			i = endPos
+		case p[i] == '^' && i == 0:
 			tokens = append(tokens, "^")
 			i++
-		case p[i] == '$' && i == len(p)-1: 
+		case p[i] == '$' && i == len(p)-1:
 			tokens = append(tokens, "$")
 			i++
-		default: // single char
+		case p[i] == '+':
+			return nil, fmt.Errorf("unexpected quantifier at position %d", i)
+		default:
 			_, size := utf8.DecodeRuneInString(p[i:])
-			tokens = append(tokens, p[i:i+size])
+			token := p[i:i+size]
+			if i+size < len(p) && p[i+size] == '+' {
+				token += "+"
+				size++
+			}
+			tokens = append(tokens, token)
 			i += size
 		}
 	}
@@ -128,25 +140,36 @@ func matchAt(runes []rune, tokens []string) bool {
 	if len(tokens) == 0 {
 		return true
 	}
-	if len(runes) == 0 {
-		return false
-	}
 
-	for i, tok := range tokens {
-		if len(runes) == 0 {
-			return false
-		}
-		r := runes[0]
-
-		if !matchToken(r, tok) {
-			return false
-		}
-		runes = runes[1:]
-		if i == len(tokens)-1 {
-			return true
+	runeIndex := 0
+	for _, token := range tokens {
+		if strings.HasSuffix(token, "+") {
+			// Handle quantifier +: one or more
+			baseToken := token[:len(token)-1]
+			matchCount := 0
+			
+			// Must match at least once
+			for runeIndex < len(runes) && matchToken(runes[runeIndex], baseToken) {
+				matchCount++
+				runeIndex++
+			}
+			
+			if matchCount == 0 {
+				return false
+			}
+		} else {
+			// Normal token: must match exactly once
+			if runeIndex >= len(runes) {
+				return false
+			}
+			if !matchToken(runes[runeIndex], token) {
+				return false
+			}
+			runeIndex++
 		}
 	}
-	return true
+	
+	return runeIndex == len(runes)
 }
 
 // Match single rune against a token
