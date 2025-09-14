@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"unicode"
 	"unicode/utf8"
 )
@@ -45,11 +46,16 @@ func matchLine(line []byte, pattern string) (bool, error) {
 		return bytes.ContainsAny(line, "0123456789"), nil
 	}
 
-if pattern == "\\w" {
-    return bytes.IndexFunc(line, func(r rune) bool {
-        return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
-    }) != -1, nil
-}
+	if strings.HasPrefix(pattern, "[") && strings.HasSuffix(pattern, "]") {
+		chars := pattern[1 : len(pattern)-1]
+		return bytes.ContainsAny(line, chars), nil
+	}
+
+	if pattern == "\\w" {
+		return bytes.IndexFunc(line, func(r rune) bool {
+			return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+		}) != -1, nil
+	}
 
 	if utf8.RuneCountInString(pattern) != 1 {
 		return false, fmt.Errorf("unsupported pattern: %q", pattern)
