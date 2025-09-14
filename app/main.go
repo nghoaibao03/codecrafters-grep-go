@@ -51,14 +51,25 @@ func matchLine(line []byte, pattern string) (bool, error) {
 	lineStr := strings.TrimSpace(string(line))
 	runes := []rune(lineStr)
 
-	// Handle start anchor ^
-	if len(tokens) > 0 && tokens[0] == "^" {
+	hasStartAnchor := len(tokens) > 0 && tokens[0] == "^"
+	hasEndAnchor := len(tokens) > 0 && tokens[len(tokens)-1] == "$"
+
+	// Handle both anchors: ^pattern$
+	if hasStartAnchor && hasEndAnchor {
+		patternTokens := tokens[1 : len(tokens)-1] // remove ^ and $
+		if len(patternTokens) != len(runes) {
+			return false, nil
+		}
+		return matchAt(runes, patternTokens), nil
+	}
+
+	// Handle start anchor only: ^pattern
+	if hasStartAnchor {
 		return matchAt(runes, tokens[1:]), nil
 	}
 	
-	// Handle end anchor $
-	if len(tokens) > 0 && tokens[len(tokens)-1] == "$" {
-		// Pattern ends with $, need to match at the end
+	// Handle end anchor only: pattern$
+	if hasEndAnchor {
 		patternTokens := tokens[:len(tokens)-1] // remove $
 		if len(patternTokens) > len(runes) {
 			return false, nil
@@ -68,6 +79,7 @@ func matchLine(line []byte, pattern string) (bool, error) {
 		return matchAt(runes[startPos:], patternTokens), nil
 	}
 	
+	// No anchors, search anywhere in the string
 	for start := 0; start < len(runes); start++ {
 		if matchAt(runes[start:], tokens) {
 			return true, nil
