@@ -18,7 +18,7 @@ var _ = bytes.ContainsAny
 func main() {
 	if len(os.Args) < 3 || os.Args[1] != "-E" {
 		fmt.Fprintf(os.Stderr, "usage: mygrep -E <pattern>\n")
-		os.Exit(2) 
+		os.Exit(2)
 	}
 
 	pattern := os.Args[2]
@@ -87,7 +87,7 @@ func tokenize(p string) ([]string, error) {
 		switch {
 		case p[i] == '\\':
 			if i+1 < len(p) {
-				token := p[i:i+2]
+				token := p[i : i+2]
 				// Check if next character is a quantifier
 				if i+2 < len(p) && p[i+2] == '+' {
 					token += "+"
@@ -104,7 +104,7 @@ func tokenize(p string) ([]string, error) {
 			if j == -1 {
 				return nil, fmt.Errorf("unterminated character class: %q", p[i:])
 			}
-			token := p[i:i+j+1]
+			token := p[i : i+j+1]
 			endPos := i + j + 1
 			// Check if next character is a quantifier
 			if endPos < len(p) && p[endPos] == '+' {
@@ -123,7 +123,7 @@ func tokenize(p string) ([]string, error) {
 			return nil, fmt.Errorf("unexpected quantifier at position %d", i)
 		default:
 			_, size := utf8.DecodeRuneInString(p[i:])
-			token := p[i:i+size]
+			token := p[i : i+size]
 			if i+size < len(p) && p[i+size] == '+' {
 				token += "+"
 				size++
@@ -147,13 +147,13 @@ func matchAt(runes []rune, tokens []string) bool {
 			// Handle quantifier +: one or more
 			baseToken := token[:len(token)-1]
 			matchCount := 0
-			
+
 			// Must match at least once
 			for runeIndex < len(runes) && matchToken(runes[runeIndex], baseToken) {
 				matchCount++
 				runeIndex++
 			}
-			
+
 			if matchCount == 0 {
 				return false
 			}
@@ -168,7 +168,7 @@ func matchAt(runes []rune, tokens []string) bool {
 			runeIndex++
 		}
 	}
-	
+
 	return runeIndex == len(runes)
 }
 
@@ -209,29 +209,41 @@ func matchAtPartial(runes []rune, tokens []string) bool {
 		return true
 	}
 
-	runeIndex := 0
-	for _, token := range tokens {
-		if strings.HasSuffix(token, "+") {
-			baseToken := token[:len(token)-1]
-			matchCount := 0
-			for runeIndex < len(runes) && matchToken(runes[runeIndex], baseToken) {
-				matchCount++
-				runeIndex++
-			}
-			if matchCount == 0 {
-				return false
-			}
-		} else {
-			if runeIndex >= len(runes) {
-				return false
-			}
-			if !matchToken(runes[runeIndex], token) {
-				return false
-			}
-			runeIndex++
-		}
+	return matchAtPartialBacktrack(runes, tokens, 0, 0)
+}
+
+// Backtracking matcher for partial matches
+func matchAtPartialBacktrack(runes []rune, tokens []string, tokenIndex, runeIndex int) bool {
+	if tokenIndex >= len(tokens) {
+		return true
 	}
-	return true
+	if runeIndex >= len(runes) {
+		return false
+	}
+
+	token := tokens[tokenIndex]
+
+	if strings.HasSuffix(token, "+") {
+		baseToken := token[:len(token)-1]
+
+		matchCount := 0
+		for runeIndex+matchCount < len(runes) && matchToken(runes[runeIndex+matchCount], baseToken) {
+			matchCount++
+
+			// Try to match the rest of the pattern with this many matches
+			if matchAtPartialBacktrack(runes, tokens, tokenIndex+1, runeIndex+matchCount) {
+				return true
+			}
+		}
+
+		return false
+	} else {
+		// Normal token: must match exactly once
+		if !matchToken(runes[runeIndex], token) {
+			return false
+		}
+		return matchAtPartialBacktrack(runes, tokens, tokenIndex+1, runeIndex+1)
+	}
 }
 
 // Match at end
