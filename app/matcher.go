@@ -298,16 +298,31 @@ func (m *Matcher) matchWithCapturesAt(line, pattern string, captures map[int]str
 				groupNum++
 				groupPattern := pattern[groupStart:groupEnd]
 				
-				for captureLen := 0; captureLen <= len(line)-lineIdx; captureLen++ {
+				for captureLen := len(line) - lineIdx; captureLen >= 1; captureLen-- {
 					candidate := line[lineIdx:lineIdx+captureLen]
 					
 					if m.simpleMatch(candidate, groupPattern) {
 						captures[groupNum] = candidate
-						lineIdx += captureLen
-						patternIdx = groupEnd + 1
-						goto nextChar
+						
+						tempLineIdx := lineIdx + captureLen
+						tempPatternIdx := groupEnd + 1
+						
+						if tempPatternIdx >= len(pattern) {
+							lineIdx = tempLineIdx
+							patternIdx = tempPatternIdx
+							goto nextChar
+						}
+						
+						restPattern := pattern[tempPatternIdx:]
+						restLine := line[tempLineIdx:]
+						
+						if m.matchWithCapturesAt(restLine, restPattern, captures) {
+							return true
+						}
 					}
 				}
+				
+				delete(captures, groupNum)
 				return false
 			}
 		}
@@ -348,7 +363,6 @@ func (m *Matcher) simpleMatch(text, pattern string) bool {
 		return true
 	}
 	
-	// For single characters with quantifiers
 	if len(pattern) == 2 && pattern[1] == '+' {
 		char := pattern[0]
 		for _, r := range text {
@@ -361,6 +375,5 @@ func (m *Matcher) simpleMatch(text, pattern string) bool {
 		return true
 	}
 	
-	// For literal patterns (exact match)
 	return text == pattern
 }
