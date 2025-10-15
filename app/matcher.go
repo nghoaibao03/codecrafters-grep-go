@@ -18,15 +18,23 @@ func NewMatcher() *Matcher {
 func (m *Matcher) MatchLine(line []byte, pattern string) (bool, error) {
 	lineStr := strings.TrimSpace(string(line))
 	
-	
-	if strings.HasPrefix(pattern, "(") && strings.Contains(pattern, "|") && strings.HasSuffix(pattern, ")") {
-		alternatives := strings.Split(pattern[1:len(pattern)-1], "|")
-		for _, alt := range alternatives {
-			if strings.Contains(lineStr, strings.TrimSpace(alt)) {
-				return true, nil
+	if strings.Contains(pattern, "(") && strings.Contains(pattern, "|") && strings.Contains(pattern, ")") {
+		start := strings.Index(pattern, "(")
+		end := strings.Index(pattern[start:], ")") + start
+		if end > start {
+			prefix := pattern[:start]
+			suffix := pattern[end+1:]
+			alternatives := strings.Split(pattern[start+1:end], "|")
+			
+			// Try each alternative with prefix and suffix
+			for _, alt := range alternatives {
+				testPattern := prefix + strings.TrimSpace(alt) + suffix
+				if strings.Contains(lineStr, testPattern) {
+					return true, nil
+				}
 			}
+			return false, nil
 		}
-		return false, nil
 	}
 	
 	tokens, err := m.tokenizer.Tokenize(pattern)
