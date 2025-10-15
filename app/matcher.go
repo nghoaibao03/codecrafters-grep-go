@@ -16,9 +16,13 @@ func NewMatcher() *Matcher {
 }
 
 func (m *Matcher) MatchLine(line []byte, pattern string) (bool, error) {
+	return m.matchLineInternal(line, pattern, false)
+}
+
+func (m *Matcher) matchLineInternal(line []byte, pattern string, skipAlternation bool) (bool, error) {
 	lineStr := strings.TrimSpace(string(line))
 	
-	if strings.Contains(pattern, "(") && strings.Contains(pattern, "|") && strings.Contains(pattern, ")") {
+	if !skipAlternation && strings.Contains(pattern, "(") && strings.Contains(pattern, "|") && strings.Contains(pattern, ")") {
 		start := strings.Index(pattern, "(")
 		end := strings.Index(pattern[start:], ")") + start
 		if end > start {
@@ -26,10 +30,13 @@ func (m *Matcher) MatchLine(line []byte, pattern string) (bool, error) {
 			suffix := pattern[end+1:]
 			alternatives := strings.Split(pattern[start+1:end], "|")
 			
-			// Try each alternative with prefix and suffix
 			for _, alt := range alternatives {
 				testPattern := prefix + strings.TrimSpace(alt) + suffix
-				if strings.Contains(lineStr, testPattern) {
+				matched, err := m.matchLineInternal([]byte(lineStr), testPattern, true)
+				if err != nil {
+					continue
+				}
+				if matched {
 					return true, nil
 				}
 			}
