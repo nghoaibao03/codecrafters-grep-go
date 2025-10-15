@@ -246,6 +246,10 @@ func (m *Matcher) matchToken(r rune, token string) bool {
 func (m *Matcher) matchWithCaptures(line, pattern string) (bool, error) {
 	captures := make(map[int]string)
 	
+	if len(pattern) > 0 && pattern[0] == '^' {
+		return m.matchWithCapturesAt(line, pattern, captures), nil
+	}
+	
 	for start := 0; start <= len(line); start++ {
 		if m.matchWithCapturesAt(line[start:], pattern, captures) {
 			return true, nil
@@ -260,7 +264,15 @@ func (m *Matcher) matchWithCapturesAt(line, pattern string, captures map[int]str
 	patternIdx := 0
 	groupNum := 0
 	
+	if len(pattern) > 0 && pattern[0] == '^' {
+		patternIdx = 1
+	}
+	
 	for patternIdx < len(pattern) && lineIdx <= len(line) {
+		if pattern[patternIdx] == '$' {
+			return lineIdx == len(line) && patternIdx == len(pattern)-1
+		}
+		
 		if patternIdx+1 < len(pattern) && pattern[patternIdx] == '\\' {
 			if pattern[patternIdx+1] >= '1' && pattern[patternIdx+1] <= '9' {
 				groupRef := int(pattern[patternIdx+1] - '0')
@@ -327,6 +339,45 @@ func (m *Matcher) matchWithCapturesAt(line, pattern string, captures map[int]str
 			}
 		}
 		
+		if pattern[patternIdx] == '[' {
+			classEnd := patternIdx
+			for classEnd < len(pattern) && pattern[classEnd] != ']' {
+				classEnd++
+			}
+			if classEnd < len(pattern) {
+				classPattern := pattern[patternIdx:classEnd+1]
+				
+				if classEnd+1 < len(pattern) && pattern[classEnd+1] == '+' {
+					matched := 0
+					for lineIdx < len(line) {
+						char := string(line[lineIdx])
+						if m.matchCharacterClass(char, classPattern) {
+							matched++
+							lineIdx++
+						} else {
+							break
+						}
+					}
+					if matched > 0 {
+						patternIdx = classEnd + 2 
+						goto nextChar
+					} else {
+						return false
+					}
+				} else {
+					if lineIdx < len(line) {
+						char := string(line[lineIdx])
+						if m.matchCharacterClass(char, classPattern) {
+							lineIdx++
+							patternIdx = classEnd + 1
+							goto nextChar
+						}
+					}
+					return false
+				}
+			}
+		}
+		
 		if lineIdx < len(line) && (pattern[patternIdx] == '.' || pattern[patternIdx] == line[lineIdx]) {
 			lineIdx++
 			patternIdx++
@@ -363,6 +414,11 @@ func (m *Matcher) simpleMatch(text, pattern string) bool {
 		return true
 	}
 	
+	if strings.HasPrefix(pattern, "[") && strings.HasSuffix(pattern, "]+") {
+		classPattern := pattern[:len(pattern)-1]
+		return m.matchCharacterClass(text, classPattern)
+	}
+	
 	if len(pattern) == 2 && pattern[1] == '+' {
 		char := pattern[0]
 		for _, r := range text {
@@ -376,4 +432,41 @@ func (m *Matcher) simpleMatch(text, pattern string) bool {
 	}
 	
 	return text == pattern
+}
+
+func (m *Matcher) matchCharacterClass(text, classPattern string) bool {
+	if len(text) == 0 || len(classPattern) < 3 {
+		return false
+	}
+	
+	if !strings.HasPrefix(classPattern, "[") || !strings.HasSuffix(classPattern, "]") {
+		return false
+	}
+	
+	chars := classPattern[1 : len(classPattern)-1]
+	isNegated := strings.HasPrefix(chars, "^")
+	if isNegated {
+		chars = chars[1:] 
+	}
+	
+	for _, r := range text {
+		charMatches := false
+		
+		for _, classChar := range chars {
+			if r == classChar {
+				charMatches = true
+				break
+			}
+		}
+		
+		if isNegated {
+			charMatches = !charMatches
+		}
+		
+		if !charMatches {
+			return false
+		}
+	}
+	
+	return true
 }
