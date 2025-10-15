@@ -16,35 +16,43 @@ func NewMatcher() *Matcher {
 }
 
 func (m *Matcher) MatchLine(line []byte, pattern string) (bool, error) {
+	lineStr := strings.TrimSpace(string(line))
+	
+	
+	if strings.HasPrefix(pattern, "(") && strings.Contains(pattern, "|") && strings.HasSuffix(pattern, ")") {
+		alternatives := strings.Split(pattern[1:len(pattern)-1], "|")
+		for _, alt := range alternatives {
+			if strings.Contains(lineStr, strings.TrimSpace(alt)) {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	
 	tokens, err := m.tokenizer.Tokenize(pattern)
 	if err != nil {
 		return false, err
 	}
 
-	lineStr := strings.TrimSpace(string(line))
 	runes := []rune(lineStr)
 
 	hasStartAnchor := len(tokens) > 0 && tokens[0] == "^"
 	hasEndAnchor := len(tokens) > 0 && tokens[len(tokens)-1] == "$"
 
-	// Handle both anchors: ^pattern$
 	if hasStartAnchor && hasEndAnchor {
 		patternTokens := tokens[1 : len(tokens)-1]
 		return m.matchAtExact(runes, patternTokens), nil
 	}
 
-	// Handle start anchor only: ^pattern
 	if hasStartAnchor {
 		return m.matchAtPartial(runes, tokens[1:]), nil
 	}
 
-	// Handle end anchor only: pattern$
 	if hasEndAnchor {
-		patternTokens := tokens[:len(tokens)-1] // remove $
+		patternTokens := tokens[:len(tokens)-1]
 		return m.matchAtEnd(runes, patternTokens), nil
 	}
 
-	// No anchors, search anywhere in the string
 	for start := 0; start < len(runes); start++ {
 		if m.matchAtPartial(runes[start:], tokens) {
 			return true, nil
@@ -106,10 +114,8 @@ func (m *Matcher) matchAtPartialBacktrack(runes []rune, tokens []string, tokenIn
 
 	token := tokens[tokenIndex]
 
-	// If no more runes, check if remaining tokens can all be optional (?)
 	if runeIndex >= len(runes) {
 		if strings.HasSuffix(token, "?") {
-			// This token is optional, try skipping it
 			return m.matchAtPartialBacktrack(runes, tokens, tokenIndex+1, runeIndex)
 		} else {
 			return false
@@ -123,7 +129,6 @@ func (m *Matcher) matchAtPartialBacktrack(runes []rune, tokens []string, tokenIn
 		for runeIndex+matchCount < len(runes) && m.matchToken(runes[runeIndex+matchCount], baseToken) {
 			matchCount++
 
-			// Try to match the rest of the pattern with this many matches
 			if m.matchAtPartialBacktrack(runes, tokens, tokenIndex+1, runeIndex+matchCount) {
 				return true
 			}
@@ -133,12 +138,10 @@ func (m *Matcher) matchAtPartialBacktrack(runes []rune, tokens []string, tokenIn
 	} else if strings.HasSuffix(token, "?") {
 		baseToken := token[:len(token)-1]
 
-		// Try matching 0 times (skip this token)
 		if m.matchAtPartialBacktrack(runes, tokens, tokenIndex+1, runeIndex) {
 			return true
 		}
 
-		// Try matching 1 time
 		if runeIndex < len(runes) && m.matchToken(runes[runeIndex], baseToken) {
 			if m.matchAtPartialBacktrack(runes, tokens, tokenIndex+1, runeIndex+1) {
 				return true
@@ -147,7 +150,6 @@ func (m *Matcher) matchAtPartialBacktrack(runes []rune, tokens []string, tokenIn
 
 		return false
 	} else {
-		// Normal token: must match exactly once
 		if !m.matchToken(runes[runeIndex], token) {
 			return false
 		}
@@ -155,7 +157,6 @@ func (m *Matcher) matchAtPartialBacktrack(runes []rune, tokens []string, tokenIn
 	}
 }
 
-// matchAtEnd tries to match at the end of the string
 func (m *Matcher) matchAtEnd(runes []rune, tokens []string) bool {
 	for start := 0; start <= len(runes); start++ {
 		if m.matchAtExact(runes[start:], tokens) {
@@ -165,24 +166,60 @@ func (m *Matcher) matchAtEnd(runes []rune, tokens []string) bool {
 	return false
 }
 
-// matchToken matches a single rune against a token
+
 func (m *Matcher) matchToken(r rune, token string) bool {
 	switch token {
 	case "\\d":
 		return unicode.IsDigit(r)
 	case "\\w":
 		return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+	case "\\s":
+		return unicode.IsSpace(r)
+	case "\\D":
+		return !unicode.IsDigit(r)
+	case "\\W":
+		return !(unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_')
+	case "\\S":
+		return !unicode.IsSpace(r)
 	case ".":
-		return true // . matches any character
+		return r != '\n'
+	case "\\n":
+		return r == '\n'
+	case "\\t":
+		return r == '\t'
+	case "\\r":
+		return r == '\r'
 	}
+	
+
+	if strings.HasPrefix(token, "\\") && len(token) == 2 {
+		switch token[1] {
+		case '.', '^', '$', '*', '+', '?', '[', ']', '(', ')', '|', '\\':
+			return r == rune(token[1])
+		}
+	}
+	
 	if strings.HasPrefix(token, "[^") && strings.HasSuffix(token, "]") {
 		chars := token[2 : len(token)-1]
 		return !strings.ContainsRune(chars, r)
 	}
 	if strings.HasPrefix(token, "[") && strings.HasSuffix(token, "]") {
 		chars := token[1 : len(token)-1]
-		return strings.ContainsRune(chars, r)
+		// Handle character ranges like [a-z], [0-9]
+		for i := 0; i < len(chars); i++ {
+			if i+2 < len(chars) && chars[i+1] == '-' {
+				if r >= rune(chars[i]) && r <= rune(chars[i+2]) {
+					return true
+				}
+				i += 2 
+			} else {
+				if r == rune(chars[i]) {
+					return true
+				}
+			}
+		}
+		return false
 	}
-	// literal match
+	
 	return string(r) == token
 }
