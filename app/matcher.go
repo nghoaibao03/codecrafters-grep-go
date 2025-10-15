@@ -21,7 +21,13 @@ func (m *Matcher) MatchLine(line []byte, pattern string) (bool, error) {
 
 func (m *Matcher) matchLineInternal(line []byte, pattern string, skipAlternation bool) (bool, error) {
 	lineStr := strings.TrimSpace(string(line))
+
+	hasBackrefs := strings.Contains(pattern, "\\1") || strings.Contains(pattern, "\\2") || strings.Contains(pattern, "\\3")
 	
+	if hasBackrefs {
+		return m.matchWithCaptures(lineStr, pattern)
+	}
+
 	if !skipAlternation && strings.Contains(pattern, "(") && strings.Contains(pattern, "|") && strings.Contains(pattern, ")") {
 		start := strings.Index(pattern, "(")
 		end := strings.Index(pattern[start:], ")") + start
@@ -29,7 +35,7 @@ func (m *Matcher) matchLineInternal(line []byte, pattern string, skipAlternation
 			prefix := pattern[:start]
 			suffix := pattern[end+1:]
 			alternatives := strings.Split(pattern[start+1:end], "|")
-			
+
 			for _, alt := range alternatives {
 				testPattern := prefix + strings.TrimSpace(alt) + suffix
 				matched, err := m.matchLineInternal([]byte(lineStr), testPattern, true)
@@ -43,7 +49,7 @@ func (m *Matcher) matchLineInternal(line []byte, pattern string, skipAlternation
 			return false, nil
 		}
 	}
-	
+
 	tokens, err := m.tokenizer.Tokenize(pattern)
 	if err != nil {
 		return false, err
@@ -181,7 +187,6 @@ func (m *Matcher) matchAtEnd(runes []rune, tokens []string) bool {
 	return false
 }
 
-
 func (m *Matcher) matchToken(r rune, token string) bool {
 	switch token {
 	case "\\d":
@@ -205,7 +210,6 @@ func (m *Matcher) matchToken(r rune, token string) bool {
 	case "\\r":
 		return r == '\r'
 	}
-	
 
 	if strings.HasPrefix(token, "\\") && len(token) == 2 {
 		switch token[1] {
@@ -213,7 +217,7 @@ func (m *Matcher) matchToken(r rune, token string) bool {
 			return r == rune(token[1])
 		}
 	}
-	
+
 	if strings.HasPrefix(token, "[^") && strings.HasSuffix(token, "]") {
 		chars := token[2 : len(token)-1]
 		return !strings.ContainsRune(chars, r)
@@ -226,7 +230,7 @@ func (m *Matcher) matchToken(r rune, token string) bool {
 				if r >= rune(chars[i]) && r <= rune(chars[i+2]) {
 					return true
 				}
-				i += 2 
+				i += 2
 			} else {
 				if r == rune(chars[i]) {
 					return true
@@ -235,6 +239,128 @@ func (m *Matcher) matchToken(r rune, token string) bool {
 		}
 		return false
 	}
-	
+
 	return string(r) == token
+}
+
+func (m *Matcher) matchWithCaptures(line, pattern string) (bool, error) {
+	captures := make(map[int]string)
+	
+	for start := 0; start <= len(line); start++ {
+		if m.matchWithCapturesAt(line[start:], pattern, captures) {
+			return true, nil
+		}
+	}
+	
+	return false, nil
+}
+
+func (m *Matcher) matchWithCapturesAt(line, pattern string, captures map[int]string) bool {
+	lineIdx := 0
+	patternIdx := 0
+	groupNum := 0
+	
+	for patternIdx < len(pattern) && lineIdx <= len(line) {
+		if patternIdx+1 < len(pattern) && pattern[patternIdx] == '\\' {
+			if pattern[patternIdx+1] >= '1' && pattern[patternIdx+1] <= '9' {
+				groupRef := int(pattern[patternIdx+1] - '0')
+				if captured, exists := captures[groupRef]; exists {
+					if lineIdx + len(captured) <= len(line) && line[lineIdx:lineIdx+len(captured)] == captured {
+						lineIdx += len(captured)
+						patternIdx += 2
+						continue
+					} else {
+						return false
+					}
+				} else {
+					return false
+				}
+			}
+		}
+		
+		if pattern[patternIdx] == '(' {
+			depth := 1
+			groupStart := patternIdx + 1
+			groupEnd := groupStart
+			
+			for groupEnd < len(pattern) && depth > 0 {
+				if pattern[groupEnd] == '(' {
+					depth++
+				} else if pattern[groupEnd] == ')' {
+					depth--
+				}
+				if depth > 0 {
+					groupEnd++
+				}
+			}
+			
+			if depth == 0 {
+				groupNum++
+				groupPattern := pattern[groupStart:groupEnd]
+				
+				for captureLen := 0; captureLen <= len(line)-lineIdx; captureLen++ {
+					candidate := line[lineIdx:lineIdx+captureLen]
+					
+					if m.simpleMatch(candidate, groupPattern) {
+						captures[groupNum] = candidate
+						lineIdx += captureLen
+						patternIdx = groupEnd + 1
+						goto nextChar
+					}
+				}
+				return false
+			}
+		}
+		
+		if lineIdx < len(line) && (pattern[patternIdx] == '.' || pattern[patternIdx] == line[lineIdx]) {
+			lineIdx++
+			patternIdx++
+		} else {
+			return false
+		}
+		
+		nextChar:
+	}
+	
+	return patternIdx >= len(pattern)
+}
+
+func (m *Matcher) simpleMatch(text, pattern string) bool {
+	if len(text) == 0 {
+		return false
+	}
+	
+	if pattern == "\\w+" {
+		for _, r := range text {
+			if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' {
+				return false
+			}
+		}
+		return true
+	}
+	
+	if pattern == "\\d+" {
+		for _, r := range text {
+			if !unicode.IsDigit(r) {
+				return false
+			}
+		}
+		return true
+	}
+	
+	// For single characters with quantifiers
+	if len(pattern) == 2 && pattern[1] == '+' {
+		char := pattern[0]
+		for _, r := range text {
+			if char == '.' || byte(r) == char {
+				continue
+			} else {
+				return false
+			}
+		}
+		return true
+	}
+	
+	// For literal patterns (exact match)
+	return text == pattern
 }
